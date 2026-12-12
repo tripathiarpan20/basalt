@@ -95,6 +95,52 @@ frames decode on the CPU.
 The Linux archive runs under WSL2 on the Windows driver's CUDA libraries (`/usr/lib/wsl/lib`, which forwards to the driver store
 under `/usr/lib/wsl/drivers/`).
 
+### Setting up WSL2
+
+The GPU driver is the Windows one: install a current NVIDIA driver on Windows (R580 or newer, as above) and nothing
+driver-related inside the distribution. The Linux archive needs Ubuntu 24.04 or newer (glibc 2.38); on an older
+distribution install one from PowerShell with `wsl --install -d Ubuntu-24.04`.
+
+1. Check the card, its compute capability (12.0) and the driver from inside WSL, and the distribution's release:
+
+```sh
+nvidia-smi --query-gpu=name,compute_cap,driver_version --format=csv
+lsb_release -rs                              # 24.04 or newer
+```
+
+2. Install cuBLAS 13 from NVIDIA's `wsl-ubuntu` repository, which carries the CUDA libraries without a Linux driver (the
+   `ubuntu2404` repository's meta-packages can pull one in, see below), and put it on the loader's path:
+
+```sh
+wget https://developer.download.nvidia.com/compute/cuda/repos/wsl-ubuntu/x86_64/cuda-keyring_1.1-1_all.deb
+sudo dpkg -i cuda-keyring_1.1-1_all.deb && sudo apt-get update
+sudo apt-get install -y libcublas-13-0
+echo 'export LD_LIBRARY_PATH=/usr/local/cuda-13.0/lib64:$LD_LIBRARY_PATH' >> ~/.bashrc && source ~/.bashrc
+```
+
+   Release archives up to v0.7.3 link the CUDA runtime dynamically and stop with
+   `error while loading shared libraries: libcudart.so.13`; install `cuda-cudart-13-0` beside `libcublas-13-0` for those.
+
+3. Check that the loader finds every library and that no Linux driver package is installed (both print nothing):
+
+```sh
+ldd bin/basalt | grep "not found"
+dpkg -l | grep -E "libnvidia-compute|nvidia-driver"
+```
+
+4. Make the server's Python environment and check the machine:
+
+```sh
+curl -LsSf https://astral.sh/uv/install.sh | sh && source ~/.bashrc
+uv sync
+bin/basalt doctor                            # not in v0.7.3 and older: `bin/basalt --version` checks that the engine starts
+```
+
+Keep packs on the distribution's own disk (under `~`) where there is room: a Windows drive under `/mnt/` is reached through
+a file-sharing layer and reads more slowly.
+
+### Known issues
+
 - A Linux NVIDIA driver package inside the distribution (Ubuntu's `libnvidia-compute-*`, which a CUDA meta-package or unattended
   upgrades can pull in) puts its own `libnvidia-ptxjitcompiler.so.1` in `/usr/lib/x86_64-linux-gnu`. `/usr/lib/wsl/lib` has none,
   so the Windows driver's `libcuda` loads that copy, whose version does not match it, and the engine dies at start with `SIGSEGV`
